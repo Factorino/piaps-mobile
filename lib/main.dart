@@ -1,63 +1,87 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'providers/auth_provider.dart';
+import 'providers/report_provider.dart';
+import 'screens/auth/login_screen.dart';
+import 'screens/home_screen.dart';
+import 'services/api_client.dart';
+import 'services/auth_service.dart';
+import 'services/report_service.dart';
+import 'services/storage_service.dart';
 
 void main() {
-  runApp(const MyApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const PayrollApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class PayrollApp extends StatefulWidget {
+  const PayrollApp({super.key});
+
+  @override
+  State<PayrollApp> createState() => _PayrollAppState();
+}
+
+class _PayrollAppState extends State<PayrollApp> {
+  late final StorageService _storage;
+  late final ApiClient _api;
+  late final AuthService _authService;
+  late final ReportService _reportService;
+  late final AuthProvider _authProvider;
+  late final ReportProvider _reportProvider;
+
+  @override
+  void initState() {
+    super.initState();
+    _storage = StorageService();
+    _api = ApiClient(_storage);
+    _authService = AuthService(_api, _storage);
+    _reportService = ReportService(_api);
+
+    _authProvider = AuthProvider(_authService);
+    _reportProvider = ReportProvider(_reportService);
+
+    _api.onForceLogout = () async {
+      await _authProvider.logout();
+    };
+
+    _authProvider.tryRestoreSession();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.deepPurple)),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
-  }
-}
-
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  final String title;
-
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      _counter++;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        title: Text(widget.title),
-      ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: _authProvider),
+        ChangeNotifierProvider.value(value: _reportProvider),
+      ],
+      child: MaterialApp(
+        title: 'Зарплата клиники',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          colorSchemeSeed: const Color(0xFF1565C0),
+          useMaterial3: true,
+          brightness: Brightness.light,
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+        darkTheme: ThemeData(
+          colorSchemeSeed: const Color(0xFF1565C0),
+          useMaterial3: true,
+          brightness: Brightness.dark,
+        ),
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('ru')],
+        locale: const Locale('ru'),
+        home: Consumer<AuthProvider>(
+          builder: (_, auth, _) {
+            if (auth.isLoggedIn) return const HomeScreen();
+            return const LoginScreen();
+          },
+        ),
       ),
     );
   }
