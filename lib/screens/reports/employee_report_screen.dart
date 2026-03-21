@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:open_file/open_file.dart';
 import 'package:provider/provider.dart';
+import '../../models/api_error.dart';
+import '../../models/directory.dart';
 import '../../models/report_request.dart';
 import '../../models/report_response.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/report_provider.dart';
+import '../../services/directory_service.dart';
 import '../../utils/role_utils.dart';
 import '../../widgets/period_picker.dart';
 import '../../widgets/report_actions.dart';
@@ -22,36 +25,65 @@ class _EmployeeReportScreenState extends State<EmployeeReportScreen> {
   DateTime? _from;
   DateTime? _to;
   PayrollStatus? _status;
-  final _employeeIdCtrl = TextEditingController();
+
+  String? _selectedEmployeeId;
+  List<EmployeeView> _employees = [];
+  bool _employeesLoading = true;
+  String? _employeesError;
 
   @override
   void initState() {
     super.initState();
     final user = context.read<AuthProvider>().user;
-    if (user != null && user.employeeId != null) {
-      _employeeIdCtrl.text = user.employeeId!;
+    final isEmployee = user != null && !UserRole.isAtLeastAccountant(user.role);
+    if (isEmployee) {
+      _selectedEmployeeId = user.employeeId;
+      _employeesLoading = false;
+    } else {
+      _loadEmployees();
     }
   }
 
-  @override
-  void dispose() {
-    _employeeIdCtrl.dispose();
-    super.dispose();
+  Future<void> _loadEmployees() async {
+    setState(() {
+      _employeesLoading = true;
+      _employeesError = null;
+    });
+    try {
+      final service = context.read<DirectoryService>();
+      final employees = await service.fetchAllEmployees();
+      if (!mounted) return;
+      setState(() {
+        _employees = employees;
+        _employeesLoading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _employeesLoading = false;
+        _employeesError = e.error.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _employeesLoading = false;
+        _employeesError = 'Ошибка загрузки списка работников: $e';
+      });
+    }
   }
 
   String _fmtDate(DateTime? d) =>
       d != null ? DateFormat('yyyy-MM-dd').format(d) : '';
 
   Future<void> _fetch({ReportFormat? format}) async {
-    final eid = _employeeIdCtrl.text.trim();
-    if (eid.isEmpty) {
+    if (_selectedEmployeeId == null || _selectedEmployeeId!.isEmpty) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Укажите ID работника')));
+      ).showSnackBar(const SnackBar(content: Text('Выберите работника')));
       return;
     }
     final req = EmployeeReportRequest(
-      employeeId: eid,
+      employeeId: _selectedEmployeeId!,
       period: DateBetween(
         valueFrom: _from != null ? _fmtDate(_from) : null,
         valueTo: _to != null ? _fmtDate(_to) : null,
@@ -90,26 +122,8 @@ class _EmployeeReportScreenState extends State<EmployeeReportScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (!isEmployee) ...[
-            TextFormField(
-              controller: _employeeIdCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Employee ID (UUID)',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.person_search),
-              ),
-            ),
-            const SizedBox(height: 16),
-          ] else ...[
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.person),
-                title: Text(auth.user!.username),
-                subtitle: Text('ID: ${auth.user!.employeeId ?? "—"}'),
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
+          _buildEmployeeSelector(isEmployee),
+          const SizedBox(height: 16),
           const Text(
             'Период',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
@@ -150,6 +164,91 @@ class _EmployeeReportScreenState extends State<EmployeeReportScreen> {
       ),
     );
   }
+
+  Widget _buildEmployeeSelector(bool isEmployee) {
+    if (isEmployee) {
+      final user = context.read<AuthProvider>().user;
+      if (user == null || user.employeeId == null) {
+        return const Card(
+          child: ListTile(
+            leading: Icon(Icons.warning_amber, color: Colors.orange),
+            title: Text('Работник не привязан'),
+            subtitle: Text(
+              'К вашей учётной записи не привязан работник. '
+              'Обратитесь к администратору.',
+            ),
+          ),
+        );
+      }
+      return DropdownButtonFormField<String>(
+        value: _selectedEmployeeId,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Работник',
+          border: OutlineInputBorder(),
+          prefixIcon: Icon(Icons.person),
+        ),
+        items: [
+          DropdownMenuItem<String>(
+            value: user.employeeId,
+            child: Text(user.username),
+          ),
+        ],
+        onChanged: null,
+      );
+    }
+
+    if (_employeesLoading) {
+      return const Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          SizedBox(width: 12),
+          Text('Загрузка списка работников…'),
+        ],
+      );
+    }
+
+    if (_employeesError != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: Text(
+              _employeesError!,
+              style: const TextStyle(color: Colors.red),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadEmployees,
+          ),
+        ],
+      );
+    }
+
+    return DropdownButtonFormField<String>(
+      value: _selectedEmployeeId,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Работник',
+        border: OutlineInputBorder(),
+        prefixIcon: Icon(Icons.person_search),
+      ),
+      items: _employees
+          .map(
+            (e) => DropdownMenuItem<String>(
+              value: e.id,
+              child: Text(e.fullName, overflow: TextOverflow.ellipsis),
+            ),
+          )
+          .toList(),
+      onChanged: (value) => setState(() => _selectedEmployeeId = value),
+      hint: const Text('Выберите работника'),
+    );
+  }
 }
 
 class _EmployeeDataView extends StatelessWidget {
@@ -164,20 +263,28 @@ class _EmployeeDataView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(data.employeeFullName, style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  'Код: ${data.employeeCode}  •  ${data.positionName}  •  ${data.departmentName}',
-                ),
-                const SizedBox(height: 4),
-                Text('Оклад: ${nf.format(data.baseSalary)}'),
-              ],
+        SizedBox(
+          width: double.infinity,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    data.employeeFullName,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Код: ${data.employeeCode}'),
+                  const SizedBox(height: 4),
+                  Text('Должность: ${data.positionName}'),
+                  const SizedBox(height: 4),
+                  Text('Отдел: ${data.departmentName}'),
+                  const SizedBox(height: 4),
+                  Text('Оклад: ${nf.format(data.baseSalary)}'),
+                ],
+              ),
             ),
           ),
         ),
@@ -219,9 +326,6 @@ class _SheetCard extends StatelessWidget {
               },
               children: [
                 const TableRow(
-                  decoration: BoxDecoration(
-                    border: Border(bottom: BorderSide()),
-                  ),
                   children: [
                     Padding(
                       padding: EdgeInsets.only(bottom: 4),
@@ -245,7 +349,9 @@ class _SheetCard extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Text(
                           r.payrollItemName,
-                          overflow: TextOverflow.ellipsis,
+                          overflow: TextOverflow.visible,
+                          maxLines: null,
+                          softWrap: true,
                         ),
                       ),
                       Text(
@@ -264,23 +370,37 @@ class _SheetCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Начислено: ${nf.format(sheet.accrualsSum)}',
-                  style: const TextStyle(fontSize: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Начислено:'),
+                    Text(nf.format(sheet.accrualsSum)),
+                  ],
                 ),
-                Text(
-                  'Удержано: ${nf.format(sheet.deductionsSum)}',
-                  style: const TextStyle(fontSize: 12),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Удержано:'),
+                    Text(nf.format(sheet.deductionsSum)),
+                  ],
                 ),
-                Text(
-                  'К выплате: ${nf.format(sheet.netSalary)}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'К выплате:',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    Text(
+                      nf.format(sheet.netSalary),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ],
                 ),
               ],
             ),

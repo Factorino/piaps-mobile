@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:open_file/open_file.dart';
 import 'package:provider/provider.dart';
+import '../../models/api_error.dart';
+import '../../models/directory.dart';
 import '../../models/report_request.dart';
 import '../../models/report_response.dart';
 import '../../providers/report_provider.dart';
+import '../../services/directory_service.dart';
 import '../../widgets/period_picker.dart';
 import '../../widgets/report_actions.dart';
 import '../../widgets/status_filter.dart';
@@ -20,27 +23,58 @@ class _DepartmentReportScreenState extends State<DepartmentReportScreen> {
   DateTime? _from;
   DateTime? _to;
   PayrollStatus? _status;
-  final _deptIdCtrl = TextEditingController();
+
+  String? _selectedDepartmentId;
+  List<DepartmentView> _departments = [];
+  bool _departmentsLoading = true;
+  String? _departmentsError;
 
   @override
-  void dispose() {
-    _deptIdCtrl.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _loadDepartments();
+  }
+
+  Future<void> _loadDepartments() async {
+    setState(() {
+      _departmentsLoading = true;
+      _departmentsError = null;
+    });
+    try {
+      final service = context.read<DirectoryService>();
+      final departments = await service.fetchAllDepartments();
+      if (!mounted) return;
+      setState(() {
+        _departments = departments;
+        _departmentsLoading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _departmentsLoading = false;
+        _departmentsError = e.error.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _departmentsLoading = false;
+        _departmentsError = 'Ошибка загрузки списка отделений: $e';
+      });
+    }
   }
 
   String _fmtDate(DateTime? d) =>
       d != null ? DateFormat('yyyy-MM-dd').format(d) : '';
 
   Future<void> _fetch({ReportFormat? format}) async {
-    final did = _deptIdCtrl.text.trim();
-    if (did.isEmpty) {
+    if (_selectedDepartmentId == null || _selectedDepartmentId!.isEmpty) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Укажите ID отделения')));
+      ).showSnackBar(const SnackBar(content: Text('Выберите отделение')));
       return;
     }
     final req = DepartmentReportRequest(
-      departmentId: did,
+      departmentId: _selectedDepartmentId!,
       period: DateBetween(
         valueFrom: _from != null ? _fmtDate(_from) : null,
         valueTo: _to != null ? _fmtDate(_to) : null,
@@ -76,14 +110,7 @@ class _DepartmentReportScreenState extends State<DepartmentReportScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextFormField(
-            controller: _deptIdCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Department ID (UUID)',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.business),
-            ),
-          ),
+          _buildDepartmentSelector(),
           const SizedBox(height: 16),
           const Text(
             'Период',
@@ -125,6 +152,59 @@ class _DepartmentReportScreenState extends State<DepartmentReportScreen> {
       ),
     );
   }
+
+  Widget _buildDepartmentSelector() {
+    if (_departmentsLoading) {
+      return const Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          SizedBox(width: 12),
+          Text('Загрузка списка отделений…'),
+        ],
+      );
+    }
+
+    if (_departmentsError != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: Text(
+              _departmentsError!,
+              style: const TextStyle(color: Colors.red),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadDepartments,
+          ),
+        ],
+      );
+    }
+
+    return DropdownButtonFormField<String>(
+      value: _selectedDepartmentId,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Отделение',
+        border: OutlineInputBorder(),
+        prefixIcon: Icon(Icons.business),
+      ),
+      items: _departments
+          .map(
+            (d) => DropdownMenuItem<String>(
+              value: d.id,
+              child: Text(d.name, overflow: TextOverflow.ellipsis),
+            ),
+          )
+          .toList(),
+      onChanged: (value) => setState(() => _selectedDepartmentId = value),
+      hint: const Text('Выберите отделение'),
+    );
+  }
 }
 
 class _DepartmentDataView extends StatelessWidget {
@@ -139,20 +219,23 @@ class _DepartmentDataView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(data.departmentName, style: theme.textTheme.titleMedium),
-                Text('Код: ${data.departmentCode}'),
-                if (data.periodFrom != null || data.periodTo != null)
-                  Text(
-                    'Период: ${data.periodFrom ?? '…'} — ${data.periodTo ?? '…'}',
-                  ),
-                Text('Работников: ${data.employeeCount}'),
-              ],
+        SizedBox(
+          width: double.infinity,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(data.departmentName, style: theme.textTheme.titleMedium),
+                  Text('Код: ${data.departmentCode}'),
+                  if (data.periodFrom != null || data.periodTo != null)
+                    Text(
+                      'Период: ${data.periodFrom ?? '…'} — ${data.periodTo ?? '…'}',
+                    ),
+                  Text('Работников: ${data.employeeCount}'),
+                ],
+              ),
             ),
           ),
         ),

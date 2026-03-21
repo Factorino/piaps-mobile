@@ -8,6 +8,7 @@ import 'screens/auth/login_screen.dart';
 import 'screens/home_screen.dart';
 import 'services/api_client.dart';
 import 'services/auth_service.dart';
+import 'services/directory_service.dart';
 import 'services/report_service.dart';
 import 'services/storage_service.dart';
 
@@ -28,6 +29,7 @@ class _PayrollAppState extends State<PayrollApp> {
   late final ApiClient _api;
   late final AuthService _authService;
   late final ReportService _reportService;
+  late final DirectoryService _directoryService;
   late final AuthProvider _authProvider;
   late final ReportProvider _reportProvider;
 
@@ -38,6 +40,7 @@ class _PayrollAppState extends State<PayrollApp> {
     _api = ApiClient(_storage);
     _authService = AuthService(_api, _storage);
     _reportService = ReportService(_api);
+    _directoryService = DirectoryService(_api);
 
     _authProvider = AuthProvider(_authService);
     _reportProvider = ReportProvider(_reportService);
@@ -55,6 +58,7 @@ class _PayrollAppState extends State<PayrollApp> {
       providers: [
         ChangeNotifierProvider.value(value: _authProvider),
         ChangeNotifierProvider.value(value: _reportProvider),
+        Provider.value(value: _directoryService),
       ],
       child: MaterialApp(
         title: 'Зарплата клиники',
